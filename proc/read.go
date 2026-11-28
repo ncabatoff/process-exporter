@@ -464,6 +464,15 @@ func (p proc) GetStates() (States, error) {
 	return s, nil
 }
 
+// pfKthread is the kernel's PF_KTHREAD task flag (include/linux/sched.h),
+// reported in the flags field of /proc/<pid>/stat.
+const pfKthread = 0x00200000
+
+// isKernelThread reports whether stat belongs to a kernel thread.
+func isKernelThread(stat procfs.ProcStat) bool {
+	return stat.Flags&pfKthread != 0
+}
+
 // GetMetrics returns the current metrics for the proc.  The results are
 // not cached.
 func (p proc) GetMetrics() (Metrics, int, error) {
@@ -506,7 +515,9 @@ func (p proc) GetMetrics() (Metrics, int, error) {
 		VmSwapBytes:   uint64(status.VmSwap),
 	}
 
-	if p.proccache.fs.GatherSMaps {
+	// Kernel threads have no address space, so reading smaps_rollup always
+	// fails for them (ESRCH). Skip it instead of counting a partial error.
+	if p.proccache.fs.GatherSMaps && !isKernelThread(stat) {
 		smaps, err := p.Proc.ProcSMapsRollup()
 		if err != nil {
 			softerrors |= 1

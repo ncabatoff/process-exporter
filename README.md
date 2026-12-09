@@ -57,6 +57,15 @@ This is particularly useful if you have some process groups that you expect will
 never return (e.g. if you have process groups named "scan-<scan-id>", and once 
 the scan is completed no more process will ever run for that scan again).
 
+-gather-io (default:true) reads /proc/[pid]/io for the read/write byte
+counters. Use `-gather-io=false` when process-exporter can't read those files,
+for example when it doesn't run as root, or runs in a container whose LSM
+profile denies access to other processes (which may also log a denial for each
+read). When disabled, the read/write byte metrics are left out.
+
+-gather-wchan (default:true) reads /proc/[pid]/wchan for the `threads_wchan`
+metric. When disabled, that metric is left out.
+
 To disable any of these options, use the `-option=false`.
 
 ## Configuration and group naming
@@ -241,7 +250,9 @@ says
 
 but I would take it with a grain of salt.
 
-As `/proc/[pid]/io` are set by the kernel as read only to the process' user (see #137), to get these values you should run `process-exporter` either as that user or as `root`. Otherwise, we can't read these values and you'll get a constant 0 in the metric.
+As `/proc/[pid]/io` are set by the kernel as read only to the process' user (see #137), to get these values you should run `process-exporter` either as that user or as `root`. Otherwise, we can't read these values and you'll get a constant 0 in the metric,
+and processes whose io file can't be read are counted in `scrape_partial_errors`.
+Use `-gather-io=false` to skip these reads and leave out the metric instead.
 
 ### write_bytes_total counter
 

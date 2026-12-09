@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -219,5 +220,130 @@ func TestIterator(t *testing.T) {
 	noerr(t, err)
 	if diff := cmp.Diff(got, want); diff != "" {
 		t.Errorf("procs differs: (-got +want)\n%s", diff)
+	}
+}
+
+// copyFixtures copies ../fixtures into a temp dir, leaving out the files of
+// process 14804 named in skip, and returns the copy's path.
+func copyFixtures(t *testing.T, skip ...string) string {
+	t.Helper()
+	src, err := filepath.Abs("../fixtures")
+	noerr(t, err)
+	dst := t.TempDir()
+	err = filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		for _, name := range skip {
+			if rel == filepath.Join("14804", name) {
+				return nil
+			}
+		}
+		target := filepath.Join(dst, rel)
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case info.IsDir():
+			return os.MkdirAll(target, 0o755)
+		default:
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(target, data, 0o644)
+		}
+	})
+	noerr(t, err)
+	return dst
+}
+
+// fixtureProc returns the single process found in procpath, read through an
+// FS that has been passed to setup.
+func fixtureProc(t *testing.T, procpath string, setup func(*FS)) Iter {
+	t.Helper()
+	fs, err := NewFS(procpath, false)
+	noerr(t, err)
+	setup(fs)
+	procs := fs.AllProcs()
+	if !procs.Next() {
+		t.Fatalf("no proc found in %s: %v", procpath, procs.Close())
+	}
+	return procs
+}
+
+func TestDisableIO(t *testing.T) {
+	p := fixtureProc(t, "../fixtures", func(fs *FS) { fs.DisableIO = true })
+	counts, softerrors, err := p.GetCounts()
+	noerr(t, err)
+	if counts.ReadBytes != 0 || counts.WriteBytes != 0 {
+		t.Errorf("got read/write bytes %d/%d, want 0/0", counts.ReadBytes, counts.WriteBytes)
+	}
+	if softerrors != 0 {
+		t.Errorf("got %d soft errors, want 0", softerrors)
+	}
+}
+
+func TestUnreadableIO(t *testing.T) {
+	procpath := copyFixtures(t, "io")
+
+	p := fixtureProc(t, procpath, func(*FS) {})
+	_, softerrors, err := p.GetCounts()
+	noerr(t, err)
+	if softerrors != 1 {
+		t.Errorf("default: got %d soft errors, want 1", softerrors)
+	}
+
+	p = fixtureProc(t, procpath, func(fs *FS) { fs.DisableIO = true })
+	_, softerrors, err = p.GetCounts()
+	noerr(t, err)
+	if softerrors != 0 {
+		t.Errorf("DisableIO: got %d soft errors, want 0", softerrors)
+	}
+}
+
+// The fixture has no wchan file, so reading it is a soft error by default.
+func TestDisableWchan(t *testing.T) {
+	p := fixtureProc(t, "../fixtures", func(*FS) {})
+	_, softerrors, err := p.GetMetrics()
+	noerr(t, err)
+	if softerrors != 1 {
+		t.Errorf("default: got %d soft errors, want 1", softerrors)
+	}
+
+	p = fixtureProc(t, "../fixtures", func(fs *FS) { fs.DisableWchan = true })
+	wchan, err := p.GetWchan()
+	noerr(t, err)
+	if wchan != "" {
+		t.Errorf("got wchan %q, want empty", wchan)
+	}
+	_, softerrors, err = p.GetMetrics()
+	noerr(t, err)
+	if softerrors != 0 {
+		t.Errorf("DisableWchan: got %d soft errors, want 0", softerrors)
+	}
+}
+
+func TestThreadFsKeepsOptions(t *testing.T) {
+	procpath := copyFixtures(t)
+	noerr(t, os.Mkdir(filepath.Join(procpath, "14804", "task"), 0o755))
+
+	fs, err := NewFS(procpath, false)
+	noerr(t, err)
+	fs.GatherSMaps = true
+	fs.DisableIO = true
+	fs.DisableWchan = true
+	tfs, err := fs.threadFs(14804)
+	noerr(t, err)
+	if !tfs.GatherSMaps || !tfs.DisableIO || !tfs.DisableWchan {
+		t.Errorf("threadFs lost options: GatherSMaps=%v DisableIO=%v DisableWchan=%v",
+			tfs.GatherSMaps, tfs.DisableIO, tfs.DisableWchan)
 	}
 }

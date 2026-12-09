@@ -165,6 +165,12 @@ type (
 		RecheckTimeLimit  time.Duration
 		Debug             bool
 		RemoveEmptyGroups bool
+		// DisableIO skips reading /proc/[pid]/io and leaves out the read/write
+		// byte metrics. Use it where those files can't be read.
+		DisableIO bool
+		// DisableWchan skips reading /proc/[pid]/wchan, so the threads_wchan
+		// metric is left out. Use it where those files can't be read.
+		DisableWchan bool
 	}
 
 	NamedProcessCollector struct {
@@ -172,6 +178,7 @@ type (
 		*proc.Grouper
 		threads              bool
 		smaps                bool
+		disableIO            bool
 		source               proc.Source
 		scrapeErrors         int
 		scrapeProcReadErrors int
@@ -187,12 +194,15 @@ func NewProcessCollector(options ProcessCollectorOption) (*NamedProcessCollector
 	}
 
 	fs.GatherSMaps = options.GatherSMaps
+	fs.DisableIO = options.DisableIO
+	fs.DisableWchan = options.DisableWchan
 	p := &NamedProcessCollector{
 		scrapeChan: make(chan scrapeRequest),
 		Grouper:    proc.NewGrouper(options.Namer, options.Children, options.Threads, options.Recheck, options.RecheckTimeLimit, options.Debug, options.RemoveEmptyGroups),
 		source:     fs,
 		threads:    options.Threads,
 		smaps:      options.GatherSMaps,
+		disableIO:  options.DisableIO,
 		debug:      options.Debug,
 	}
 
@@ -279,10 +289,12 @@ func (p *NamedProcessCollector) scrape(ch chan<- prometheus.Metric) {
 				prometheus.CounterValue, gcounts.CPUUserTime, gname, "user")
 			ch <- prometheus.MustNewConstMetric(cpuSecsDesc,
 				prometheus.CounterValue, gcounts.CPUSystemTime, gname, "system")
-			ch <- prometheus.MustNewConstMetric(readBytesDesc,
-				prometheus.CounterValue, float64(gcounts.ReadBytes), gname)
-			ch <- prometheus.MustNewConstMetric(writeBytesDesc,
-				prometheus.CounterValue, float64(gcounts.WriteBytes), gname)
+			if !p.disableIO {
+				ch <- prometheus.MustNewConstMetric(readBytesDesc,
+					prometheus.CounterValue, float64(gcounts.ReadBytes), gname)
+				ch <- prometheus.MustNewConstMetric(writeBytesDesc,
+					prometheus.CounterValue, float64(gcounts.WriteBytes), gname)
+			}
 			ch <- prometheus.MustNewConstMetric(majorPageFaultsDesc,
 				prometheus.CounterValue, float64(gcounts.MajorPageFaults), gname)
 			ch <- prometheus.MustNewConstMetric(minorPageFaultsDesc,
@@ -327,12 +339,14 @@ func (p *NamedProcessCollector) scrape(ch chan<- prometheus.Metric) {
 					ch <- prometheus.MustNewConstMetric(threadCpuSecsDesc,
 						prometheus.CounterValue, float64(thr.CPUSystemTime),
 						gname, thr.Name, "system")
-					ch <- prometheus.MustNewConstMetric(threadIoBytesDesc,
-						prometheus.CounterValue, float64(thr.ReadBytes),
-						gname, thr.Name, "read")
-					ch <- prometheus.MustNewConstMetric(threadIoBytesDesc,
-						prometheus.CounterValue, float64(thr.WriteBytes),
-						gname, thr.Name, "write")
+					if !p.disableIO {
+						ch <- prometheus.MustNewConstMetric(threadIoBytesDesc,
+							prometheus.CounterValue, float64(thr.ReadBytes),
+							gname, thr.Name, "read")
+						ch <- prometheus.MustNewConstMetric(threadIoBytesDesc,
+							prometheus.CounterValue, float64(thr.WriteBytes),
+							gname, thr.Name, "write")
+					}
 					ch <- prometheus.MustNewConstMetric(threadMajorPageFaultsDesc,
 						prometheus.CounterValue, float64(thr.MajorPageFaults),
 						gname, thr.Name)

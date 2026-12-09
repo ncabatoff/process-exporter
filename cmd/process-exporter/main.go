@@ -168,6 +168,10 @@ func main() {
 			"report on per-threadname metrics as well")
 		smaps = flag.Bool("gather-smaps", true,
 			"gather metrics from smaps file, which contains proportional resident memory size")
+		gatherIO = flag.Bool("gather-io", true,
+			"gather read/write bytes from /proc/[pid]/io; set to false where those files can't be read (non-root, LSM-confined containers)")
+		gatherWchan = flag.Bool("gather-wchan", true,
+			"gather the kernel wait channel from /proc/[pid]/wchan; set to false where those files can't be read")
 		man = flag.Bool("man", false,
 			"print manual")
 		configPath = flag.String("config.path", "",
@@ -253,6 +257,8 @@ func main() {
 			RecheckTimeLimit:  *recheckTimeLimit,
 			Debug:             *debug,
 			RemoveEmptyGroups: *removeEmptyGroups,
+			DisableIO:         !*gatherIO,
+			DisableWchan:      !*gatherWchan,
 		},
 	)
 	if err != nil {

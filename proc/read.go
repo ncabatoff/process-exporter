@@ -194,7 +194,11 @@ type (
 		BootTime    uint64
 		MountPoint  string
 		GatherSMaps bool
-		debug       bool
+		// DisableIO skips reading /proc/[pid]/io; read/write byte counts are then 0.
+		DisableIO bool
+		// DisableWchan skips reading /proc/[pid]/wchan; the wait channel is then "".
+		DisableWchan bool
+		debug        bool
 	}
 )
 
@@ -338,6 +342,9 @@ func (p *proccache) getCmdLine() ([]string, error) {
 }
 
 func (p *proccache) getWchan() (string, error) {
+	if p.fs.DisableWchan {
+		return "", nil
+	}
 	if p.wchan == nil {
 		wchan, err := p.Proc.Wchan()
 		if err != nil {
@@ -349,6 +356,9 @@ func (p *proccache) getWchan() (string, error) {
 }
 
 func (p *proccache) getIo() (procfs.ProcIO, error) {
+	if p.fs.DisableIO {
+		return procfs.ProcIO{}, nil
+	}
 	if p.io == nil {
 		io, err := p.Proc.IO()
 		if err != nil {
@@ -592,7 +602,7 @@ func NewFS(mountPoint string, debug bool) (*FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FS{fs, stat.BootTime, mountPoint, false, debug}, nil
+	return &FS{FS: fs, BootTime: stat.BootTime, MountPoint: mountPoint, debug: debug}, nil
 }
 
 func (fs *FS) threadFs(pid int) (*FS, error) {
@@ -601,7 +611,14 @@ func (fs *FS) threadFs(pid int) (*FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FS{tfs, fs.BootTime, mountPoint, fs.GatherSMaps, false}, nil
+	return &FS{
+		FS:           tfs,
+		BootTime:     fs.BootTime,
+		MountPoint:   mountPoint,
+		GatherSMaps:  fs.GatherSMaps,
+		DisableIO:    fs.DisableIO,
+		DisableWchan: fs.DisableWchan,
+	}, nil
 }
 
 // AllProcs implements Source.

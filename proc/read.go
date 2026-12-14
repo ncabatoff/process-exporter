@@ -1,10 +1,12 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/prometheus/procfs"
@@ -13,6 +15,9 @@ import (
 // ErrProcNotExist indicates a process couldn't be read because it doesn't exist,
 // typically because it disappeared while we were reading it.
 var ErrProcNotExist = fmt.Errorf("process does not exist")
+
+// Both matching and metric collection require status.
+var errReadStatus = errors.New("error reading status file")
 
 type (
 	// ID uniquely identifies a process.
@@ -158,7 +163,10 @@ type (
 		fs    *FS
 	}
 
-	// Iter is an iterator over a sequence of procs.
+	// Iter is an iterator over a sequence of procs. Implementations may also
+	// provide CurrentProc() Proc returning a handle usable after Next and Close.
+	// Otherwise the tracker must sample potential children before advancing,
+	// even if they ultimately inherit no group.
 	Iter interface {
 		// Next returns true if the iterator is not exhausted.
 		Next() bool
@@ -293,7 +301,10 @@ func (p *proccache) getStatus() (procfs.ProcStatus, error) {
 	if p.status == nil {
 		status, err := p.Proc.NewStatus()
 		if err != nil {
-			return procfs.ProcStatus{}, err
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+				return procfs.ProcStatus{}, ErrProcNotExist
+			}
+			return procfs.ProcStatus{}, fmt.Errorf("%w: %w", errReadStatus, err)
 		}
 		p.status = &status
 	}
@@ -415,10 +426,7 @@ func (p proc) GetCounts() (Counts, int, error) {
 
 	status, err := p.getStatus()
 	if err != nil {
-		if err == os.ErrNotExist {
-			err = ErrProcNotExist
-		}
-		return Counts{}, 0, fmt.Errorf("error reading status file: %v", err)
+		return Counts{}, 0, err
 	}
 
 	io, err := p.getIo()
@@ -621,6 +629,14 @@ func (p procfsprocs) get(i int) Proc {
 // length implements procs.
 func (p procfsprocs) length() int {
 	return len(p.Procs)
+}
+
+func (pi *procIterator) CurrentProc() Proc {
+	if p, ok := pi.Proc.(*proc); ok {
+		// A deferred GetProcID must verify the start time against a fresh stat.
+		p.procid, p.stat = nil, nil
+	}
+	return pi.Proc
 }
 
 // Next implements Iter.

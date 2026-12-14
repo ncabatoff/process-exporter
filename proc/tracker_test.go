@@ -122,6 +122,58 @@ func TestTrackerMetrics(t *testing.T) {
 	}
 }
 
+func TestTrackerThreadGroupLeader(t *testing.T) {
+	const pid = 10
+	leader := Thread{ThreadID: ThreadID{Pid: pid}, States: States{Sleeping: 1}, Wchan: "futex"}
+	worker := Thread{ThreadID: ThreadID{Pid: pid + 1}, States: States{Waiting: 1}, Wchan: "poll"}
+	peer := Thread{ThreadID: ThreadID{Pid: pid + 2}, States: States{Sleeping: 1}, Wchan: "futex"}
+
+	for _, tc := range []struct {
+		name    string
+		wchan   string
+		threads []Thread
+		states  States
+		wchans  map[string]int
+	}{
+		{"single thread", "futex", nil, States{Sleeping: 1}, msi{"futex": 1}},
+		{"leader last", "futex", []Thread{worker, leader}, States{Sleeping: 1, Waiting: 1}, msi{"futex": 1, "poll": 1}},
+		{"shared channel", "futex", []Thread{leader, peer}, States{Sleeping: 2}, msi{"futex": 2}},
+		{"channel changed", "sleep", []Thread{leader, peer}, States{Sleeping: 2}, msi{"sleep": 1, "futex": 1}},
+		{"task fallback", "", []Thread{leader, peer}, States{Sleeping: 2}, msi{"futex": 2}},
+		{"leader missing", "futex", []Thread{worker, peer}, States{Sleeping: 2, Waiting: 1}, msi{"futex": 2, "poll": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := NewTracker(newNamer("app"), false, false, 0, false)
+			p := newProcStart(pid, "app", 1)
+			p.Sleeping, p.Wchan, p.Threads = 1, tc.wchan, tc.threads
+			p.NumThreads = uint64(tc.states.Sleeping + tc.states.Waiting)
+			for scan := 1; scan <= 2; scan++ {
+				for i := range p.Threads {
+					p.Threads[i].CtxSwitchVoluntary++
+				}
+				_, updates, err := tr.Update(procInfoIter(p))
+				noerr(t, err)
+				if len(updates) != 1 {
+					t.Fatalf("scan %d: got %d updates, want 1", scan, len(updates))
+				}
+				got := updates[0]
+				if diff := cmp.Diff(tc.states, got.States); diff != "" {
+					t.Errorf("scan %d: states (-want +got):\n%s", scan, diff)
+				}
+				if diff := cmp.Diff(tc.wchans, got.Wchans); diff != "" {
+					t.Errorf("scan %d: wait channels (-want +got):\n%s", scan, diff)
+				}
+				if len(got.Threads) != len(p.Threads) {
+					t.Errorf("scan %d: got %d thread updates, want %d", scan, len(got.Threads), len(p.Threads))
+				}
+				if scan == 2 && got.Latest.CtxSwitchVoluntary != uint64(len(p.Threads)) {
+					t.Errorf("got %d context switches, want %d", got.Latest.CtxSwitchVoluntary, len(p.Threads))
+				}
+			}
+		})
+	}
+}
+
 func TestTrackerThreads(t *testing.T) {
 	p, n, tm := 1, "g1", time.Unix(0, 0).UTC()
 

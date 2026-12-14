@@ -121,24 +121,55 @@ func (it beforeCloseIter) Close() error {
 	return it.procIterator.Close()
 }
 
+func selectionFixture(t *testing.T) (*FS, string) {
+	t.Helper()
+	dir := t.TempDir()
+	noerr(t, os.Mkdir(filepath.Join(dir, "14804"), 0755))
+	for _, name := range []string{"stat", "14804/stat", "14804/status", "14804/cmdline"} {
+		data, err := os.ReadFile(filepath.Join("../fixtures", name))
+		noerr(t, err)
+		noerr(t, os.WriteFile(filepath.Join(dir, name), data, 0644))
+	}
+	fs, err := NewFS(dir, false)
+	noerr(t, err)
+	return fs, filepath.Join(dir, "14804")
+}
+
+func TestTrackerMatchingReadErrors(t *testing.T) {
+	fs, dir := selectionFixture(t)
+	tr := NewTracker(newNamer("process-exporte"), true, false, 0, false)
+	check := func(want CollectErrors) {
+		t.Helper()
+		got, updates, err := tr.Update(fs.AllProcs())
+		noerr(t, err)
+		if got != want || len(updates) != 0 {
+			t.Fatalf("got errors %+v and %d updates, want %+v and no updates", got, len(updates), want)
+		}
+	}
+	status := filepath.Join(dir, "status")
+	noerr(t, os.Rename(status, status+".saved"))
+	check(CollectErrors{}) // process disappeared
+	// A directory fails to read as a file even when running as root.
+	noerr(t, os.Mkdir(status, 0755))
+	check(CollectErrors{Read: 1})
+	noerr(t, os.Remove(status))
+	noerr(t, os.Rename(status+".saved", status))
+	cmdline := filepath.Join(dir, "cmdline")
+	noerr(t, os.Remove(cmdline))
+	noerr(t, os.Mkdir(cmdline, 0755))
+	check(CollectErrors{}) // cmdline is only used for matching
+}
+
 func TestTrackerDeferredChildIdentity(t *testing.T) {
 	for _, change := range []string{"exit", "reuse"} {
 		t.Run(change, func(t *testing.T) {
-			dir := t.TempDir()
-			noerr(t, os.Mkdir(filepath.Join(dir, "14804"), 0755))
-			for _, name := range []string{"stat", "14804/stat", "14804/status", "14804/cmdline"} {
-				data, err := os.ReadFile(filepath.Join("../fixtures", name))
-				noerr(t, err)
-				noerr(t, os.WriteFile(filepath.Join(dir, name), data, 0644))
-			}
-			fs, err := NewFS(dir, false)
-			noerr(t, err)
+			fs, dir := selectionFixture(t)
 			child, err := fs.Proc(14804)
 			noerr(t, err)
 			// The fixture process is a child of PID 10884.
 			ps := procList{&proc{proccache{Proc: child, fs: fs}}, newProcParent(10884, "parent", 1)}
 			iter := beforeCloseIter{&procIterator{procs: ps, idx: -1}, func() {
-				path := filepath.Join(dir, "14804/stat")
+				path := filepath.Join(dir, "stat")
 				if change == "exit" {
 					noerr(t, os.Remove(path))
 					return

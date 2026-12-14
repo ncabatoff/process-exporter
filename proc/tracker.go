@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os/user"
@@ -106,9 +107,8 @@ type (
 	// CollectErrors describes non-fatal errors found while collecting proc
 	// metrics.
 	CollectErrors struct {
-		// Read is incremented every time GetMetrics() returns an error.
-		// This means we failed to load even the basics for the process,
-		// and not just because it disappeared on us.
+		// Read counts failures to read required process metrics, including
+		// status during matching, unless the process disappeared.
 		Read int
 		// Partial is incremented every time we're unable to collect
 		// some metrics (e.g. I/O) for a tracked proc, but we're still able
@@ -260,6 +260,9 @@ func (t *Tracker) handleProc(iter Iter, updateTime time.Time, errs *CollectError
 
 	static, err := iter.GetStatic()
 	if err != nil {
+		if errors.Is(err, errReadStatus) {
+			errs.Read++
+		}
 		if t.debug {
 			log.Printf("error reading static details for %+v: %v", procID, err)
 		}

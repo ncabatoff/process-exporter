@@ -39,6 +39,11 @@ walking the process tree upwards.  In other words, resource usage of
 subprocesses is added to their parent's usage unless the subprocess identifies
 as a different group name.
 
+The `/proc` reader checks group membership before collecting detailed metrics
+for a new process. For example, with `-gather-smaps` enabled, it reads
+`smaps_rollup` (or `smaps`) only for processes that match a rule or inherit
+a group, even on the first scan.
+
 -threads (default:true) means that metrics will be broken down by thread name
 as well as group name.
 

@@ -158,7 +158,10 @@ type (
 		fs    *FS
 	}
 
-	// Iter is an iterator over a sequence of procs.
+	// Iter is an iterator over a sequence of procs. Implementations may also
+	// provide CurrentProc() Proc returning a handle usable after Next and Close.
+	// Otherwise the tracker must sample potential children before advancing,
+	// even if they ultimately inherit no group.
 	Iter interface {
 		// Next returns true if the iterator is not exhausted.
 		Next() bool
@@ -621,6 +624,14 @@ func (p procfsprocs) get(i int) Proc {
 // length implements procs.
 func (p procfsprocs) length() int {
 	return len(p.Procs)
+}
+
+func (pi *procIterator) CurrentProc() Proc {
+	if p, ok := pi.Proc.(*proc); ok {
+		// A deferred GetProcID must verify the start time against a fresh stat.
+		p.procid, p.stat = nil, nil
+	}
+	return pi.Proc
 }
 
 // Next implements Iter.

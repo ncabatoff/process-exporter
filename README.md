@@ -317,10 +317,17 @@ from /proc/[pid]/stat.
 
 ### states gauge
 
-Number of threads in the group in each of various states, based on the field
-state(3) from /proc/[pid]/stat.
+Number of threads in the group in each state, based on field state(3) from
+`/proc/[pid]/stat` for the thread group leader and `/proc/[pid]/task/[tid]/stat`
+for the other threads.
 
 The extra label `state` can have these values: `Running`, `Sleeping`, `Waiting`, `Zombie`, `Other`.
+
+### threads_wchan gauge
+
+Number of threads waiting on each reported kernel wait channel (`wchan`).
+The main thread counts once, even when both the process and task entries
+report a wait channel. Other threads on the same channel count separately.
 
 ## Group Thread Metrics
 

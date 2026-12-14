@@ -84,7 +84,7 @@ var (
 
 	statesDesc = prometheus.NewDesc(
 		"namedprocess_namegroup_states",
-		"Number of processes in states Running, Sleeping, Waiting, Zombie, or Other",
+		"Number of threads in states Running, Sleeping, Waiting, Zombie, or Other",
 		[]string{"groupname", "state"},
 		nil)
 

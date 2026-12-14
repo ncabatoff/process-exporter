@@ -86,7 +86,7 @@ type (
 		Start time.Time
 		// NumThreads is the number of threads.
 		NumThreads uint64
-		// States is how many processes are in which run state.
+		// States is how many threads are in each run state.
 		States
 		// Wchans is how many threads are in each non-zero wchan.
 		Wchans map[string]int
@@ -115,7 +115,7 @@ func lessThreadUpdate(x, y ThreadUpdate) bool { return seq.Compare(x, y) < 0 }
 
 func lessCounts(x, y Counts) bool { return seq.Compare(x, y) < 0 }
 
-func (tp *trackedProc) getUpdate() Update {
+func (tp *trackedProc) getUpdate(pid int) Update {
 	u := Update{
 		GroupName:  tp.groupName,
 		Latest:     tp.lastaccum,
@@ -130,9 +130,10 @@ func (tp *trackedProc) getUpdate() Update {
 		u.Wchans[tp.metrics.Wchan] = 1
 	}
 	if len(tp.threads) > 1 {
-		for _, tt := range tp.threads {
+		for id, tt := range tp.threads {
 			u.Threads = append(u.Threads, ThreadUpdate{tt.name, tt.latest})
-			if tt.wchan != "" {
+			// Use the leader's task wchan only if /proc/<pid>/wchan was empty.
+			if tt.wchan != "" && (id.Pid != pid || tp.metrics.Wchan == "") {
 				u.Wchans[tt.wchan]++
 			}
 		}
@@ -268,7 +269,10 @@ func (t *Tracker) handleProc(proc Proc, updateTime time.Time) (*IDInfo, CollectE
 		for _, thread := range threads {
 			metrics.Counts.CtxSwitchNonvoluntary += thread.Counts.CtxSwitchNonvoluntary
 			metrics.Counts.CtxSwitchVoluntary += thread.Counts.CtxSwitchVoluntary
-			metrics.States.Add(thread.States)
+			// /proc/<pid>/stat already supplied the thread group leader's state.
+			if thread.Pid != procID.Pid {
+				metrics.States.Add(thread.States)
+			}
 		}
 	}
 
@@ -459,9 +463,9 @@ func (t *Tracker) Update(iter Iter) (CollectErrors, []Update, error) {
 	}
 
 	tp := []Update{}
-	for _, tproc := range t.tracked {
+	for id, tproc := range t.tracked {
 		if tproc != nil {
-			tp = append(tp, tproc.getUpdate())
+			tp = append(tp, tproc.getUpdate(id.Pid))
 		}
 	}
 	return colErrs, tp, nil

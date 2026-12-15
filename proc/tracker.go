@@ -23,6 +23,9 @@ type (
 		// procIds is a map from pid to ProcId.  This is a convenience
 		// to allow finding the Tracked entry of a parent process.
 		procIds map[int]ID
+		// live holds the procs seen in the current scan, tracked or not.
+		// It is reused across scans rather than allocated each time.
+		live map[ID]struct{}
 		// firstUpdateAt is the time the first update was run. It allows to
 		// count first usage of a process started between two Update() calls
 		firstUpdateAt time.Time
@@ -146,6 +149,7 @@ func NewTracker(namer common.MatchNamer, trackChildren bool, recheck bool, reche
 		namer:            namer,
 		tracked:          make(map[ID]*trackedProc),
 		procIds:          make(map[int]ID),
+		live:             make(map[ID]struct{}),
 		trackChildren:    trackChildren,
 		recheck:          recheck,
 		recheckTimeLimit: recheckTimeLimit,
@@ -306,12 +310,11 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	var newProcs []IDInfo
 	var colErrs CollectErrors
 	var now = time.Now()
-	// live holds the procs seen in this scan, tracked or not.
-	live := make(map[ID]struct{})
+	clear(t.live)
 
 	for procs.Next() {
 		if procID, err := procs.GetProcID(); err == nil {
-			live[procID] = struct{}{}
+			t.live[procID] = struct{}{}
 		}
 		newProc, cerrs := t.handleProc(procs, now)
 		if newProc != nil {
@@ -334,7 +337,7 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 		if pinfo == nil {
 			// Ignored procs have no last update time, so check whether
 			// this scan saw them.
-			if _, ok := live[procID]; !ok {
+			if _, ok := t.live[procID]; !ok {
 				delete(t.tracked, procID)
 			}
 			continue
@@ -348,7 +351,7 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	// Procs that are neither tracked nor ignored (e.g. with -recheck) have a
 	// procIds entry but no tracked entry, so procIds needs its own cleanup.
 	for pid, procID := range t.procIds {
-		if _, ok := live[procID]; !ok {
+		if _, ok := t.live[procID]; !ok {
 			delete(t.procIds, pid)
 		}
 	}

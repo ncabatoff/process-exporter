@@ -306,8 +306,13 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	var newProcs []IDInfo
 	var colErrs CollectErrors
 	var now = time.Now()
+	// live holds the procs seen in this scan, tracked or not.
+	live := make(map[ID]struct{})
 
 	for procs.Next() {
+		if procID, err := procs.GetProcID(); err == nil {
+			live[procID] = struct{}{}
+		}
 		newProc, cerrs := t.handleProc(procs, now)
 		if newProc != nil {
 			newProcs = append(newProcs, *newProc)
@@ -327,13 +332,24 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	// stale procs and removing them.
 	for procID, pinfo := range t.tracked {
 		if pinfo == nil {
-			// TODO is this a bug? we're not tracking the proc so we don't see it go away so ProcIds
-			// and Tracked are leaking?
+			// Ignored procs have no last update time, so check whether
+			// this scan saw them.
+			if _, ok := live[procID]; !ok {
+				delete(t.tracked, procID)
+			}
 			continue
 		}
 		if pinfo.lastUpdate != now {
 			delete(t.tracked, procID)
 			delete(t.procIds, procID.Pid)
+		}
+	}
+
+	// Procs that are neither tracked nor ignored (e.g. with -recheck) have a
+	// procIds entry but no tracked entry, so procIds needs its own cleanup.
+	for pid, procID := range t.procIds {
+		if _, ok := live[procID]; !ok {
+			delete(t.procIds, pid)
 		}
 	}
 

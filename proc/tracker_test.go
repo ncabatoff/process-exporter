@@ -89,6 +89,45 @@ func TestTrackerChildren(t *testing.T) {
 	}
 }
 
+// TestTrackerForgetsExitedUntrackedProcs verifies that the tracker keeps no
+// state for procs it isn't tracking once they have exited.
+func TestTrackerForgetsExitedUntrackedProcs(t *testing.T) {
+	tests := []struct {
+		name          string
+		trackChildren bool
+		recheck       bool
+		// wantTracked is how many entries the tracked map should end up
+		// with: the tracked proc, plus the live untracked proc if ignored.
+		wantTracked int
+	}{
+		{"ignored", true, false, 2},
+		{"recheck", true, true, 1},
+		{"no children", false, false, 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := NewTracker(newNamer("g1"), tc.trackChildren, tc.recheck, 0, false)
+			tracked := newProcStart(1, "g1", 1)
+
+			// Each update sees a new untracked proc, the previous one having exited.
+			for pid := 2; pid <= 100; pid++ {
+				untracked := newProcStart(pid, "g2", uint64(pid))
+				_, _, err := tr.Update(procInfoIter(tracked, untracked))
+				noerr(t, err)
+			}
+
+			if got := len(tr.tracked); got != tc.wantTracked {
+				t.Errorf("tracked has %d entries, want %d", got, tc.wantTracked)
+			}
+			// Only the tracked proc and the last untracked proc are alive.
+			if got, want := len(tr.procIds), 2; got != want {
+				t.Errorf("procIds has %d entries, want %d", got, want)
+			}
+		})
+	}
+}
+
 // TestTrackerMetrics verifies that the updates returned by the tracker
 // match the input we're giving it.
 func TestTrackerMetrics(t *testing.T) {

@@ -18,7 +18,7 @@ jobs:
       - name: setup Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.23.8'
+          go-version: '1.27.5'
 
       - run: make test
 

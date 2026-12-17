@@ -23,6 +23,9 @@ type (
 		// procIds is a map from pid to ProcId.  This is a convenience
 		// to allow finding the Tracked entry of a parent process.
 		procIds map[int]ID
+		// live holds the procs seen in the current scan, tracked or not.
+		// It is reused across scans rather than allocated each time.
+		live map[ID]struct{}
 		// firstUpdateAt is the time the first update was run. It allows to
 		// count first usage of a process started between two Update() calls
 		firstUpdateAt time.Time
@@ -146,6 +149,7 @@ func NewTracker(namer common.MatchNamer, trackChildren bool, recheck bool, reche
 		namer:            namer,
 		tracked:          make(map[ID]*trackedProc),
 		procIds:          make(map[int]ID),
+		live:             make(map[ID]struct{}),
 		trackChildren:    trackChildren,
 		recheck:          recheck,
 		recheckTimeLimit: recheckTimeLimit,
@@ -233,6 +237,10 @@ func (t *Tracker) handleProc(proc Proc, updateTime time.Time) (*IDInfo, CollectE
 		}
 		return nil, cerrs
 	}
+	// Record the proc as live here, from the ID read the rest of this
+	// function uses, so that the cleanup in update() never treats a proc
+	// handled in this scan as gone.
+	t.live[procID] = struct{}{}
 
 	// Do nothing if we're ignoring this proc.
 	last, known := t.tracked[procID]
@@ -306,6 +314,7 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	var newProcs []IDInfo
 	var colErrs CollectErrors
 	var now = time.Now()
+	clear(t.live)
 
 	for procs.Next() {
 		newProc, cerrs := t.handleProc(procs, now)
@@ -327,13 +336,24 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	// stale procs and removing them.
 	for procID, pinfo := range t.tracked {
 		if pinfo == nil {
-			// TODO is this a bug? we're not tracking the proc so we don't see it go away so ProcIds
-			// and Tracked are leaking?
+			// Ignored procs have no last update time, so check whether
+			// this scan saw them.
+			if _, ok := t.live[procID]; !ok {
+				delete(t.tracked, procID)
+			}
 			continue
 		}
 		if pinfo.lastUpdate != now {
 			delete(t.tracked, procID)
 			delete(t.procIds, procID.Pid)
+		}
+	}
+
+	// Procs that are neither tracked nor ignored (e.g. with -recheck) have a
+	// procIds entry but no tracked entry, so procIds needs its own cleanup.
+	for pid, procID := range t.procIds {
+		if _, ok := t.live[procID]; !ok {
+			delete(t.procIds, pid)
 		}
 	}
 

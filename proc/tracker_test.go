@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -125,6 +126,46 @@ func TestTrackerForgetsExitedUntrackedProcs(t *testing.T) {
 				t.Errorf("procIds has %d entries, want %d", got, want)
 			}
 		})
+	}
+}
+
+// failOnceIter is a proc iterator whose first GetProcID call for pid fails,
+// as a single failed read of the proc's stat file would. Later calls succeed.
+type failOnceIter struct {
+	*procIterator
+	pid    int
+	failed bool
+}
+
+func (it *failOnceIter) GetProcID() (ID, error) {
+	if !it.failed && it.GetPid() == it.pid {
+		it.failed = true
+		return ID{}, errors.New("failed to read proc ID")
+	}
+	return it.procIterator.GetProcID()
+}
+
+// TestTrackerChildrenAfterFailedIDRead verifies that the tracker still tracks
+// the children of a tracked proc after a read of that proc's ID failed once.
+func TestTrackerChildrenAfterFailedIDRead(t *testing.T) {
+	tr := NewTracker(newNamer("g1"), true, false, 0, false)
+	parent := newProcStart(1, "g1", 1)
+
+	_, _, err := tr.Update(procInfoIter(parent))
+	noerr(t, err)
+
+	// The parent is still alive, but one read of its ID fails in this scan.
+	_, _, err = tr.Update(&failOnceIter{procIterator: procInfoIter(parent), pid: parent.Pid})
+	noerr(t, err)
+
+	// A child started afterwards is not matched by the namer, so it is only
+	// reported if it is tracked through its parent.
+	child := newProcParent(2, "g2", parent.Pid)
+	_, updates, err := tr.Update(procInfoIter(parent, child))
+	noerr(t, err)
+
+	if got, want := len(updates), 2; got != want {
+		t.Errorf("got %d updates, want %d: the parent and its child", got, want)
 	}
 }
 

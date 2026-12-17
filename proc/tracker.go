@@ -237,6 +237,10 @@ func (t *Tracker) handleProc(proc Proc, updateTime time.Time) (*IDInfo, CollectE
 		}
 		return nil, cerrs
 	}
+	// Record the proc as live here, from the ID read the rest of this
+	// function uses, so that the cleanup in update() never treats a proc
+	// handled in this scan as gone.
+	t.live[procID] = struct{}{}
 
 	// Do nothing if we're ignoring this proc.
 	last, known := t.tracked[procID]
@@ -313,9 +317,6 @@ func (t *Tracker) update(procs Iter) ([]IDInfo, CollectErrors, error) {
 	clear(t.live)
 
 	for procs.Next() {
-		if procID, err := procs.GetProcID(); err == nil {
-			t.live[procID] = struct{}{}
-		}
 		newProc, cerrs := t.handleProc(procs, now)
 		if newProc != nil {
 			newProcs = append(newProcs, *newProc)

@@ -82,6 +82,35 @@ func TestGrouperBasic(t *testing.T) {
 	}
 }
 
+func TestGrouperInvalidUTF8GroupName(t *testing.T) {
+	const (
+		truncated = "worker\xe2\x82"
+		other     = "worker\xff"
+		valid     = "café"
+	)
+	// Match the original names. Both invalid names yield the same label.
+	g := NewGrouper(newNamer(truncated, other, valid), true, false, false, 0, false, false)
+	parent := newProcStart(1, truncated, 1)
+	child := newProcParent(2, "child", 1)
+	peer := newProcStart(3, other, 1)
+	separate := newProcStart(4, valid, 1)
+
+	for scan, wantBytes := range []uint64{0, 60} {
+		parent.ReadBytes = uint64(scan) * 10
+		child.ReadBytes = uint64(scan) * 20
+		peer.ReadBytes = uint64(scan) * 30
+		groups := rungroup(t, g, procInfoIter(child, peer, parent, separate))
+		if len(groups) != 2 || groups[valid].Procs != 1 {
+			t.Fatalf("scan %d: expected two groups including one process in %q, got %+v", scan, valid, groups)
+		}
+		group := groups["worker\uFFFD"]
+		if group.Procs != 3 || group.ReadBytes != wantBytes {
+			t.Fatalf("scan %d: got %d processes and %d read bytes, want 3 and %d",
+				scan, group.Procs, group.ReadBytes, wantBytes)
+		}
+	}
+}
+
 // TestGrouperProcJoin tests the appearance of a new process in a group,
 // and that all procs metrics contribute to a group.
 func TestGrouperProcJoin(t *testing.T) {

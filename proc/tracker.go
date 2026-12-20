@@ -5,6 +5,7 @@ import (
 	"log"
 	"os/user"
 	"strconv"
+	"strings"
 	"time"
 
 	seq "github.com/ncabatoff/go-seq/seq"
@@ -156,7 +157,9 @@ func NewTracker(namer common.MatchNamer, trackChildren bool, recheck bool, reche
 
 func (t *Tracker) track(groupName string, idinfo IDInfo) {
 	tproc := trackedProc{
-		groupName: groupName,
+		// A truncated comm can split a UTF-8 character. Use the same key
+		// for aggregation and the Prometheus groupname label.
+		groupName: strings.ToValidUTF8(groupName, "\uFFFD"),
 		static:    idinfo.Static,
 		metrics:   idinfo.Metrics,
 	}

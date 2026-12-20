@@ -222,7 +222,9 @@ sense, just one or more processes that meet a configuration's specification
 of what should be monitored and how to name it.
 
 All these metrics start with `namedprocess_namegroup_` and have at minimum
-the label `groupname`.
+the label `groupname`. After matching, each run of invalid UTF-8 bytes in
+a group name is replaced with `�` (U+FFFD). Processes whose resulting names
+are identical contribute to the same group.
 
 ### num_procs gauge
 

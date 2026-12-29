@@ -256,6 +256,7 @@ func (p *NamedProcessCollector) start() {
 func (p *NamedProcessCollector) scrape(ch chan<- prometheus.Metric) {
 	permErrs, groups, err := p.Update(p.source.AllProcs())
 	p.scrapePartialErrors += permErrs.Partial
+	p.scrapeProcReadErrors += permErrs.Read
 	if err != nil {
 		p.scrapeErrors++
 		log.Printf("error reading procs: %v", err)
